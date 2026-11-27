@@ -1,6 +1,6 @@
 (() => {
   const LS_KEY = 'rcsq-m10-coach-v2'; // même clé pour préserver les données existantes
-  const APP_VERSION = '6.3';
+  const APP_VERSION = '6.4';
   const BACKUP_KEY = LS_KEY + '-emergency';
   const BACKUP_DB = 'rcsq-m10-backup-v1';
   const names = Array.from({length:11},(_,i)=>`Joueur ${i+1}`);
@@ -768,7 +768,48 @@
     const hasWork=Boolean(state.history?.length||state.currentMatch||state.currentPlateau||state.players?.some(p=>p.totalSeconds||p.stats?.plaquages||p.stats?.essais));
     if(!hasWork){state=data.state;localStorage.setItem(LS_KEY,JSON.stringify(state));primaryStorageOk=true;render();showToast('Données récupérées depuis la sauvegarde de secours');}
   }
-  function importPrivatePlayers(file){const fr=new FileReader();fr.onload=()=>{try{const data=JSON.parse(fr.result);if(data.kind!=='rcsq-private-player-data'||!Array.isArray(data.players))throw new Error('bad file');data.players.forEach(priv=>{const cur=state.players.find(p=>p.id===priv.id);if(!cur)return;cur.name=priv.name||cur.name;cur.photo=priv.photo||cur.photo;cur.qualificationNumber=priv.qualificationNumber||null;cur.birthDate=priv.birthDate||null;cur.ffrClass=priv.ffrClass||null;cur.licenceType=priv.licenceType||null;});save();render();showToast('11 fiches joueurs chargées');}catch{showToast('Fichier joueurs invalide')}};fr.readAsText(file);}
+  function mergePrivatePlayers(players, entries){
+    const next=structuredClone(players);
+    for(const priv of entries){
+      if(!priv || typeof priv.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(priv.id))throw Error('bad id');
+      if(priv.name!=null && (typeof priv.name!=='string'||!priv.name.trim()||/[<>&"]/.test(priv.name)))throw Error('bad name');
+      if(priv.photo!=null && (typeof priv.photo!=='string'||!/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(priv.photo)))throw Error('bad photo');
+      for(const key of ['qualificationNumber','birthDate','ffrClass','licenceType']){
+        if(priv[key]!=null && (typeof priv[key]!=='string'||/[<>&"]/.test(priv[key])))throw Error('bad field');
+      }
+      const byId=next.find(p=>p.id===priv.id);
+      const byLicence=priv.qualificationNumber?next.find(p=>p.qualificationNumber===priv.qualificationNumber):null;
+      if(byId&&byLicence&&byId!==byLicence)throw Error('conflicting id');
+      if(byId?.qualificationNumber&&priv.qualificationNumber&&byId.qualificationNumber!==priv.qualificationNumber)throw Error('conflicting licence');
+      let cur=byLicence||byId;
+      if(!cur){
+        if(!priv.name)throw Error('missing name');
+        cur={...defaultPlayer(priv.name,next.length),id:priv.id};
+        next.push(cur);
+      }
+      for(const key of ['name','photo','qualificationNumber','birthDate','ffrClass','licenceType']){
+        if(priv[key]!=null && priv[key]!=='')cur[key]=priv[key];
+      }
+    }
+    return next;
+  }
+  function importPrivatePlayers(file){
+    const fr=new FileReader();
+    fr.onload=()=>{
+      try{
+        const data=JSON.parse(fr.result);
+        if(data.kind!=='rcsq-private-player-data'||!Array.isArray(data.players)||!data.players.length)throw Error('bad file');
+        const next=mergePrivatePlayers(state.players,data.players);
+        const previous=state.players;
+        state.players=next;
+        save();
+        if(!primaryStorageOk){state.players=previous;save();throw Error('storage');}
+        render();
+        showToast(data.players.length+' fiche(s) chargée(s) • '+state.players.length+' joueurs');
+      }catch(e){showToast('Import impossible : fiches ou stockage à vérifier');}
+    };
+    fr.readAsText(file);
+  }
   function importData(file){const fr=new FileReader();fr.onload=()=>{try{state=JSON.parse(fr.result);state=loadNormalize(state);save();render();showToast('Sauvegarde importée');}catch{showToast('Import impossible')}};fr.readAsText(file);}
   function loadNormalize(s){localStorage.setItem(LS_KEY,JSON.stringify(s));return loadAndMigrate();}
 
